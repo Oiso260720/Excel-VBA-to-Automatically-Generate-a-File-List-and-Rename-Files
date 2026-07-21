@@ -1,0 +1,382 @@
+
+'特定のフォルダーおよびサブフォルダー内のファイル一覧を作成する
+Public Sub M01ファイルリスト()
+
+    Dim ws As Worksheet
+    Dim fso As Object
+    Dim folderPath As String
+    Dim rowPointer As Long
+    Dim totalCount As Long
+
+    Dim colorsA1C1 As Variant
+    Dim colorsA2B2 As Variant
+    Dim colorsC2 As Variant
+    Dim colorsD2H2 As Variant
+
+    Dim previousCalculation As XlCalculation
+    Dim previousScreenUpdating As Boolean
+    Dim previousEnableEvents As Boolean
+
+    Set ws = ActiveSheet
+
+    If Len(ThisWorkbook.Path) = 0 Then
+        MsgBox "先にこのExcelファイルを保存してください。", _
+               vbExclamation, "処理中止"
+        Exit Sub
+    End If
+
+    previousCalculation = Application.Calculation
+    previousScreenUpdating = Application.ScreenUpdating
+    previousEnableEvents = Application.EnableEvents
+
+    On Error GoTo ErrorHandler
+
+    Application.ScreenUpdating = False
+    Application.EnableEvents = False
+    Application.Calculation = xlCalculationManual
+
+    '1～2行目の指定範囲のセル色を保存する
+    colorsA1C1 = GetInteriorColors(ws.Range("A1:C1"))
+    colorsA2B2 = GetInteriorColors(ws.Range("A2:B2"))
+    colorsC2 = GetInteriorColors(ws.Range("C2"))
+    colorsD2H2 = GetInteriorColors(ws.Range("D2:H2"))
+
+    '内容とセル色を初期化する
+    ws.Cells.ClearContents
+    ws.Cells.Interior.ColorIndex = xlColorIndexNone
+
+    '保存していたセル色を復元する
+    SetInteriorColors ws.Range("A1:C1"), colorsA1C1
+    SetInteriorColors ws.Range("A2:B2"), colorsA2B2
+    SetInteriorColors ws.Range("C2"), colorsC2
+    SetInteriorColors ws.Range("D2:H2"), colorsD2H2
+
+    '見出しを設定する
+    ws.Range("A2").Value = "フォルダ"
+    ws.Range("B2").Value = "ファイル名"
+    ws.Range("C2").Value = "サイズ"
+    ws.Range("D2").Value = "新しいファイル名"
+
+    rowPointer = 3
+    totalCount = 0
+    folderPath = ThisWorkbook.Path
+
+    Set fso = CreateObject("Scripting.FileSystemObject")
+
+    'このExcelファイルと同じフォルダー以下を再帰的に検索する
+    ListFilesRecursive _
+        fso:=fso, _
+        folderPath:=folderPath, _
+        ws:=ws, _
+        rowPointer:=rowPointer, _
+        totalCount:=totalCount
+
+    ws.Range("A1").Value = "ファイル数（" & totalCount & "）"
+    ws.Columns("A:C").AutoFit
+
+CleanExit:
+
+    Application.Calculation = previousCalculation
+    Application.EnableEvents = previousEnableEvents
+    Application.ScreenUpdating = previousScreenUpdating
+
+    Exit Sub
+
+ErrorHandler:
+
+    MsgBox "ファイル一覧の作成中にエラーが発生しました。" & vbCrLf & vbCrLf & _
+           "エラー番号：" & Err.Number & vbCrLf & _
+           "内容：" & Err.Description, _
+           vbCritical, "処理エラー"
+
+    Resume CleanExit
+
+End Sub
+
+
+'ファイルサイズを条件に応じてKB、MB、GBで表示する
+Private Function FormatSizeConditional(ByVal byteSize As Double) As String
+
+    Const KB As Double = 1024#
+    Const MB As Double = KB * 1024#
+    Const GB As Double = MB * 1024#
+
+    If byteSize >= 500# * MB Then
+        FormatSizeConditional = FormatNumber(byteSize / GB, 1) & "GB"
+
+    ElseIf byteSize >= 500# * KB Then
+        FormatSizeConditional = FormatNumber(byteSize / MB, 1) & "MB"
+
+    Else
+        FormatSizeConditional = FormatNumber(byteSize / KB, 1) & "KB"
+    End If
+
+End Function
+
+
+'指定フォルダー内のファイルを列挙し、サブフォルダーも再帰的に処理する
+Private Sub ListFilesRecursive( _
+    ByVal fso As Object, _
+    ByVal folderPath As String, _
+    ByVal ws As Worksheet, _
+    ByRef rowPointer As Long, _
+    ByRef totalCount As Long)
+
+    Dim folderObject As Object
+    Dim fileObject As Object
+    Dim subfolderObject As Object
+
+    'アクセス権限がないフォルダーなどは処理を省略する
+    On Error GoTo SkipFolder
+
+    Set folderObject = fso.GetFolder(folderPath)
+
+    'フォルダー内のファイルを出力する
+    For Each fileObject In folderObject.Files
+
+        'このExcelファイル自身は一覧に含めない
+        If StrComp(fileObject.Path, ThisWorkbook.FullName, vbTextCompare) <> 0 Then
+
+            totalCount = totalCount + 1
+
+            ws.Cells(rowPointer, 1).Value = folderObject.Path
+            ws.Cells(rowPointer, 2).Value = fileObject.Name
+            ws.Cells(rowPointer, 3).Value = _
+                FormatSizeConditional(CDbl(fileObject.Size))
+
+            rowPointer = rowPointer + 1
+
+        End If
+
+    Next fileObject
+
+    'サブフォルダーを再帰的に処理する
+    For Each subfolderObject In folderObject.SubFolders
+
+        ListFilesRecursive _
+            fso:=fso, _
+            folderPath:=subfolderObject.Path, _
+            ws:=ws, _
+            rowPointer:=rowPointer, _
+            totalCount:=totalCount
+
+    Next subfolderObject
+
+SkipFolder:
+
+End Sub
+
+
+'指定範囲の各セルの背景色を取得する
+Private Function GetInteriorColors(ByVal targetRange As Range) As Variant
+
+    Dim colorData() As Variant
+    Dim rowIndex As Long
+    Dim columnIndex As Long
+
+    ReDim colorData( _
+        1 To targetRange.Rows.Count, _
+        1 To targetRange.Columns.Count)
+
+    For rowIndex = 1 To targetRange.Rows.Count
+        For columnIndex = 1 To targetRange.Columns.Count
+
+            colorData(rowIndex, columnIndex) = _
+                targetRange.Cells(rowIndex, columnIndex).Interior.Color
+
+        Next columnIndex
+    Next rowIndex
+
+    GetInteriorColors = colorData
+
+End Function
+
+
+'保存した背景色を指定範囲へ復元する
+Private Sub SetInteriorColors( _
+    ByVal targetRange As Range, _
+    ByVal colorData As Variant)
+
+    Dim rowIndex As Long
+    Dim columnIndex As Long
+
+    For rowIndex = 1 To targetRange.Rows.Count
+        For columnIndex = 1 To targetRange.Columns.Count
+
+            targetRange.Cells(rowIndex, columnIndex).Interior.Color = _
+                colorData(rowIndex, columnIndex)
+
+        Next columnIndex
+    Next rowIndex
+
+End Sub
+
+
+'ファイル一覧を基にファイルを一括でリネームする
+Public Sub M02リネーム()
+
+    Dim ws As Worksheet
+    Dim fso As Object
+
+    Dim workbookFolder As String
+    Dim lastRow As Long
+    Dim rowNumber As Long
+
+    Dim sourceFolder As String
+    Dim sourceFileName As String
+    Dim sourcePath As String
+
+    Dim newFileName As String
+    Dim destinationPath As String
+    Dim pathSeparator As String
+
+    Dim renamedCount As Long
+    Dim skippedCount As Long
+
+    Dim previousScreenUpdating As Boolean
+    Dim previousEnableEvents As Boolean
+
+    Set ws = ActiveSheet
+
+    If Len(ThisWorkbook.Path) = 0 Then
+        MsgBox "先にこのExcelファイルを保存してください。", _
+               vbExclamation, "処理中止"
+        Exit Sub
+    End If
+
+    'A列の最終入力行を取得する
+    lastRow = ws.Cells(ws.Rows.Count, 1).End(xlUp).Row
+
+    If lastRow < 3 Then
+        MsgBox "リネーム対象のファイル一覧がありません。", _
+               vbExclamation, "処理中止"
+        Exit Sub
+    End If
+
+    If MsgBox( _
+        "D列からH列までを連結した名前でファイルを一括リネームします。" & _
+        vbCrLf & vbCrLf & _
+        "新しいファイル名が入力されているファイルは、" & _
+        "このExcelファイルと同じフォルダーへ移動されます。" & vbCrLf & vbCrLf & _
+        "処理を開始しますか。", _
+        vbQuestion + vbYesNo + vbDefaultButton2, _
+        "リネームの確認") <> vbYes Then
+
+        Exit Sub
+
+    End If
+
+    previousScreenUpdating = Application.ScreenUpdating
+    previousEnableEvents = Application.EnableEvents
+
+    On Error GoTo ErrorHandler
+
+    Application.ScreenUpdating = False
+    Application.EnableEvents = False
+
+    Set fso = CreateObject("Scripting.FileSystemObject")
+
+    workbookFolder = ThisWorkbook.Path
+    renamedCount = 0
+    skippedCount = 0
+
+    For rowNumber = 3 To lastRow
+
+        sourceFolder = Trim$(CStr(ws.Cells(rowNumber, 1).Value))
+        sourceFileName = CStr(ws.Cells(rowNumber, 2).Value)
+
+        If Len(sourceFolder) = 0 Or Len(sourceFileName) = 0 Then
+            skippedCount = skippedCount + 1
+            GoTo NextRow
+        End If
+
+        If Right$(sourceFolder, 1) = "\" Then
+            pathSeparator = vbNullString
+        Else
+            pathSeparator = "\"
+        End If
+
+        sourcePath = sourceFolder & pathSeparator & sourceFileName
+
+        'D列からH列までを連結して新しいファイル名を作成する
+        newFileName = _
+            CStr(ws.Cells(rowNumber, 4).Value) & _
+            CStr(ws.Cells(rowNumber, 5).Value) & _
+            CStr(ws.Cells(rowNumber, 6).Value) & _
+            CStr(ws.Cells(rowNumber, 7).Value) & _
+            CStr(ws.Cells(rowNumber, 8).Value)
+
+        newFileName = Trim$(newFileName)
+
+        '新しいファイル名が空欄の場合は変更しない
+        If Len(newFileName) = 0 Then
+            skippedCount = skippedCount + 1
+            GoTo NextRow
+        End If
+
+        destinationPath = workbookFolder & "\" & newFileName
+
+        '元のパスと変更後のパスが同じ場合は処理しない
+        If StrComp(sourcePath, destinationPath, vbTextCompare) = 0 Then
+            skippedCount = skippedCount + 1
+            GoTo NextRow
+        End If
+
+        If Not fso.FileExists(sourcePath) Then
+            Err.Raise _
+                Number:=vbObjectError + 1000, _
+                Source:="M02リネーム", _
+                Description:="元のファイルが見つかりません。" & _
+                            vbCrLf & sourcePath
+        End If
+
+        If fso.FileExists(destinationPath) Then
+            Err.Raise _
+                Number:=vbObjectError + 1001, _
+                Source:="M02リネーム", _
+                Description:="変更後と同じ名前のファイルが既に存在します。" & _
+                            vbCrLf & destinationPath
+        End If
+
+        Name sourcePath As destinationPath
+
+        '一覧のフォルダー名とファイル名を変更後の内容へ更新する
+        ws.Cells(rowNumber, 1).Value = workbookFolder
+        ws.Cells(rowNumber, 2).Value = newFileName
+
+        renamedCount = renamedCount + 1
+
+NextRow:
+
+    Next rowNumber
+
+CleanExit:
+
+    Application.EnableEvents = previousEnableEvents
+    Application.ScreenUpdating = previousScreenUpdating
+
+    If Err.Number = 0 Then
+
+        MsgBox "リネーム処理が完了しました。" & vbCrLf & vbCrLf & _
+               "変更件数：" & renamedCount & vbCrLf & _
+               "処理対象外：" & skippedCount, _
+               vbInformation, "処理完了"
+
+    End If
+
+    Exit Sub
+
+ErrorHandler:
+
+    MsgBox "リネーム処理中にエラーが発生しました。" & vbCrLf & vbCrLf & _
+           "行番号：" & rowNumber & vbCrLf & _
+           "エラー番号：" & Err.Number & vbCrLf & _
+           "内容：" & Err.Description, _
+           vbCritical, "処理エラー"
+
+    Resume CleanExit
+
+End Sub
+```
+
+

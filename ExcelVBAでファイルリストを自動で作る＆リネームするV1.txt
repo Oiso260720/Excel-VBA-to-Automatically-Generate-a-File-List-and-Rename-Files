@@ -1,0 +1,188 @@
+'自分と同じフォルダー内にあるファイルの一覧を作成する
+Public Sub M01ファイルリスト()
+
+    Dim ws As Worksheet
+    Dim folderPath As String
+    Dim fileName As String
+    Dim fileCount As Long
+    Dim outputRow As Long
+
+    Set ws = ActiveSheet
+
+    If Len(ThisWorkbook.Path) = 0 Then
+        MsgBox "このExcelファイルが保存されていないため、フォルダーを特定できません。", _
+               vbExclamation, "処理中止"
+        Exit Sub
+    End If
+
+    Application.ScreenUpdating = False
+
+    folderPath = ThisWorkbook.Path & "\"
+
+    '既存のファイル一覧を削除する
+    ws.Range("A2:B" & ws.Rows.Count).ClearContents
+
+    outputRow = 2
+    fileCount = 0
+
+    '隠しファイルおよびシステムファイルを含めて取得する
+    fileName = Dir(folderPath & "*", vbNormal + vbHidden + vbSystem + vbReadOnly + vbArchive)
+
+    Do While fileName <> vbNullString
+
+        'このExcelファイル自身は一覧に含めない
+        If StrComp(fileName, ThisWorkbook.Name, vbTextCompare) <> 0 Then
+
+            ws.Cells(outputRow, 1).Value = folderPath
+            ws.Cells(outputRow, 2).Value = fileName
+
+            outputRow = outputRow + 1
+            fileCount = fileCount + 1
+
+        End If
+
+        fileName = Dir()
+
+    Loop
+
+    ws.Range("A1").Value = "フォルダーパス"
+    ws.Range("B1").Value = "ファイル名（" & fileCount & "）"
+
+    ws.Columns("A:B").AutoFit
+
+    Application.ScreenUpdating = True
+
+    MsgBox fileCount & "件のファイルを一覧に出力しました。", _
+           vbInformation, "処理完了"
+
+End Sub
+
+
+'「M01ファイルリスト」で作成した一覧を用いて、
+'C列からF列までを連結した名前へファイルを一括で変更する
+Public Sub M02リネーム()
+
+    Dim ws As Worksheet
+    Dim folderPath As String
+    Dim lastRow As Long
+    Dim rowNumber As Long
+
+    Dim separator As String
+    Dim sourcePath As String
+    Dim newFileName As String
+    Dim destinationPath As String
+
+    Dim renamedCount As Long
+    Dim skippedCount As Long
+
+    Set ws = ActiveSheet
+
+    If Len(ThisWorkbook.Path) = 0 Then
+        MsgBox "このExcelファイルが保存されていないため、フォルダーを特定できません。", _
+               vbExclamation, "処理中止"
+        Exit Sub
+    End If
+
+    folderPath = ThisWorkbook.Path
+
+    'B列の最終入力行を取得する
+    lastRow = ws.Cells(ws.Rows.Count, 2).End(xlUp).Row
+
+    If lastRow < 2 Then
+        MsgBox "リネーム対象のファイル一覧がありません。", _
+               vbExclamation, "処理中止"
+        Exit Sub
+    End If
+
+    If MsgBox("一覧に記載されたファイルを一括でリネームします。" & vbCrLf & _
+              "処理を開始しますか。", _
+              vbQuestion + vbYesNo + vbDefaultButton2, _
+              "リネームの確認") <> vbYes Then
+        Exit Sub
+    End If
+
+    Application.ScreenUpdating = False
+
+    On Error GoTo RenameError
+
+    For rowNumber = 2 To lastRow
+
+        separator = vbNullString
+
+        If Right$(CStr(ws.Cells(rowNumber, 1).Value), 1) <> "\" Then
+            separator = "\"
+        End If
+
+        '現在のファイルのフルパス
+        sourcePath = CStr(ws.Cells(rowNumber, 1).Value) & _
+                     separator & _
+                     CStr(ws.Cells(rowNumber, 2).Value)
+
+        'C列からF列までを連結して新しいファイル名を作成する
+        newFileName = CStr(ws.Cells(rowNumber, 3).Value) & _
+                      CStr(ws.Cells(rowNumber, 4).Value) & _
+                      CStr(ws.Cells(rowNumber, 5).Value) & _
+                      CStr(ws.Cells(rowNumber, 6).Value)
+
+        newFileName = Trim$(newFileName)
+
+        '新しいファイル名が空欄の場合は処理しない
+        If Len(newFileName) = 0 Then
+
+            skippedCount = skippedCount + 1
+
+        Else
+
+            destinationPath = folderPath & "\" & newFileName
+
+            If StrComp(sourcePath, destinationPath, vbTextCompare) = 0 Then
+
+                skippedCount = skippedCount + 1
+
+            ElseIf Len(Dir(sourcePath, vbNormal + vbHidden + vbSystem + vbReadOnly + vbArchive)) = 0 Then
+
+                Err.Raise vbObjectError + 1000, _
+                          "M02リネーム", _
+                          "元のファイルが見つかりません。" & vbCrLf & sourcePath
+
+            ElseIf Len(Dir(destinationPath, vbNormal + vbHidden + vbSystem + vbReadOnly + vbArchive)) > 0 Then
+
+                Err.Raise vbObjectError + 1001, _
+                          "M02リネーム", _
+                          "変更後と同じ名前のファイルが既に存在します。" & vbCrLf & destinationPath
+
+            Else
+
+                Name sourcePath As destinationPath
+
+                '一覧のファイル名も変更後の名前に更新する
+                ws.Cells(rowNumber, 2).Value = newFileName
+
+                renamedCount = renamedCount + 1
+
+            End If
+
+        End If
+
+    Next rowNumber
+
+    Application.ScreenUpdating = True
+
+    MsgBox "リネーム処理が完了しました。" & vbCrLf & vbCrLf & _
+           "変更件数：" & renamedCount & vbCrLf & _
+           "処理対象外：" & skippedCount, _
+           vbInformation, "処理完了"
+
+    Exit Sub
+
+RenameError:
+
+    Application.ScreenUpdating = True
+
+    MsgBox "リネーム処理中にエラーが発生しました。" & vbCrLf & vbCrLf & _
+           "行番号：" & rowNumber & vbCrLf & _
+           "エラー内容：" & Err.Description, _
+           vbCritical, "処理エラー"
+
+End Sub
+```
